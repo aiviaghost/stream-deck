@@ -72,8 +72,8 @@ always use two neighbouring ports on the same face.
 You also need:
 
 - a USB-C **data** cable (a charge-only cable will not work);
-- Linux with **Hyprland 0.57 or newer**, which uses the Lua config;
-- **Claude Code**, running in a terminal where each window is its own process (kitty's
+- Linux with **[Hyprland](https://hypr.land) 0.57 or newer**, which uses the Lua config;
+- **Claude Code**, running in a terminal where each window is its own process ([kitty](https://sw.kovidgoyal.net/kitty/)'s
   default works);
 - [uv](https://docs.astral.sh/uv/), and `python3` for the hook.
 
