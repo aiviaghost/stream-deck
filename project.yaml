@@ -1,0 +1,320 @@
+name: stream_deck
+board: 10port
+modules:
+  - {id: rotary_encoder, instance: knob, ports: [1, 2]}
+  - {id: st7789_tft, instance: screen, ports: [7, 8]}       # listed first: gets a hardware SPI host
+  - {id: st7735_tft, instance: envscreen, ports: [4, 5]}
+  - {id: scd40_air_quality, instance: air, port: 9}
+  - {id: button, instance: btn_open, port: 3}                 # left of the small screen: primary action
+  - {id: button, instance: btn_next, port: 6}                 # right of the small screen: secondary action
+code:
+  globals: |
+    #include <Fonts/FreeSansBold12pt7b.h>
+    #include <Fonts/FreeSansBold18pt7b.h>
+    #include <Fonts/FreeSans9pt7b.h>
+    #include <Fonts/FreeMono9pt7b.h>
+    #include <Fonts/FreeMonoBold9pt7b.h>
+
+    // ---- Small screen (160x80): environment dashboard ----------------------
+    //
+    //   CO2 ppm        * GOOD  |  TEMP
+    //                          |  22.4°   (Celsius)
+    //   1234                   |
+    //                          |  HUMIDITY
+    //   [====|====|===|====]   |  31%
+    //
+    // Calm dark theme: muted small-caps labels, white values, and colour only for
+    // the CO2 status (dot, word, gauge). Indoor CO2 bands:
+    //   GOOD < 800 | FAIR 800-1199 | POOR 1200-1499 | BAD >= 1500 ppm.
+    static constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
+      return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+    }
+    static constexpr uint16_t ENV_BG      = rgb565( 10,  12,  16);
+    static constexpr uint16_t ENV_TRACK   = rgb565( 40,  44,  52);
+    static constexpr uint16_t ENV_RULE    = rgb565( 32,  36,  44);
+    static constexpr uint16_t ENV_LABEL   = rgb565(125, 132, 145);
+    static constexpr uint16_t ENV_VALUE   = rgb565(238, 240, 244);
+    static constexpr uint16_t ENV_GOOD    = rgb565( 64, 200, 128);
+    static constexpr uint16_t ENV_FAIR    = rgb565(232, 196,  64);
+    static constexpr uint16_t ENV_POOR    = rgb565(245, 138,  52);
+    static constexpr uint16_t ENV_BAD     = rgb565(236,  72,  72);
+
+    // Layout grid (landscape 160x80).
+    static constexpr int L_X = 6,  L_R = 94;     // left column: CO2
+    static constexpr int DIV_X = 100;            // vertical rule
+    static constexpr int R_X = 106;              // right column: temp / humidity
+    static constexpr int GAUGE_Y = 58, GAUGE_H = 4;
+    static constexpr int CO2_MIN = 400, CO2_MAX = 2000;
+
+    // Built-in 5x7 font: 6 px per character at size 1, cursor = top-left.
+    static void envLabel(int x, int y, const char* text, uint16_t colour) {
+      envscreen.setFont(nullptr);
+      envscreen.setTextSize(1);
+      envscreen.setTextColor(colour);
+      envscreen.setCursor(x, y);
+      envscreen.print(text);
+    }
+    static int envLabelWidth(const char* text) { return 6 * (int)strlen(text) - 1; }
+
+    static int gaugeX(int ppm) {
+      ppm = constrain(ppm, CO2_MIN, CO2_MAX);
+      return L_X + (long)(ppm - CO2_MIN) * (L_R - L_X) / (CO2_MAX - CO2_MIN);
+    }
+
+    static void drawEnvironment() {
+      const bool connected = air.isConnected();
+      const bool ready = connected && air.isReady();
+      const int ppm = ready ? air.readCO2() : 0;
+
+      const char* status; uint16_t accent;
+      if (!connected)      { status = "NO SENSOR"; accent = ENV_BAD; }
+      else if (!ready)     { status = "WARMUP";    accent = ENV_LABEL; }
+      else if (ppm < 800)  { status = "GOOD";      accent = ENV_GOOD; }
+      else if (ppm < 1200) { status = "FAIR";      accent = ENV_FAIR; }
+      else if (ppm < 1500) { status = "POOR";      accent = ENV_POOR; }
+      else                 { status = "BAD";       accent = ENV_BAD; }
+
+      envscreen.clear();
+      envscreen.fillScreen(ENV_BG);
+
+      // --- left column: CO2 ---
+      envLabel(L_X, 6, "CO2 ppm", ENV_LABEL);
+      const int sw = envLabelWidth(status);
+      envLabel(L_R - sw, 6, status, accent);
+      envscreen.fillCircle(L_R - sw - 6, 9, 2, accent);          // status dot
+
+      envscreen.setFont(&FreeSansBold18pt7b);
+      envscreen.setTextSize(1);
+      envscreen.setTextColor(ready ? ENV_VALUE : ENV_LABEL);
+      envscreen.setCursor(L_X - 1, 47);
+      envscreen.print(ready ? String(ppm) : String("--"));
+
+      // Segmented gauge, 400-2000 ppm; gaps mark the band edges.
+      envscreen.fillRect(L_X, GAUGE_Y, L_R - L_X, GAUGE_H, ENV_TRACK);
+      if (ready) envscreen.fillRect(L_X, GAUGE_Y, gaugeX(ppm) - L_X, GAUGE_H, accent);
+      const int edges[] = {800, 1200, 1500};
+      for (int e : edges) envscreen.fillRect(gaugeX(e), GAUGE_Y, 2, GAUGE_H, ENV_BG);
+
+      // --- divider ---
+      envscreen.drawLine(DIV_X, 6, DIV_X, 73, ENV_RULE);
+
+      // --- right column: temperature, humidity ---
+      envLabel(R_X, 6, "TEMP", ENV_LABEL);
+      envLabel(R_X, 40, "HUMIDITY", ENV_LABEL);
+      envscreen.setFont(&FreeSans9pt7b);
+      envscreen.setTextSize(1);
+      envscreen.setTextColor(ready ? ENV_VALUE : ENV_LABEL);
+      if (ready) {
+        String t = String(air.readTemperature(), 1);
+        envscreen.setCursor(R_X, 31);
+        envscreen.print(t);
+        const int dx = R_X + envscreen.textWidth(t) + 3;
+        envscreen.drawCircle(dx, 20, 2, ENV_VALUE);               // degree sign (°C)
+        envscreen.setCursor(R_X, 65);
+        envscreen.print(String((int)(air.readHumidity() + 0.5f)) + "%");
+      } else {
+        envscreen.setCursor(R_X, 31); envscreen.print("--");
+        envscreen.setCursor(R_X, 65); envscreen.print("--");
+      }
+
+      envscreen.display();
+    }
+
+    // ---- Big Screen (320x240): Claude Code sessions --------------------------
+    //
+    // The board only draws. deck.py on the laptop owns all session state and
+    // sends a complete view with the action `cc_view`: lines split by '\n',
+    // fields by '\t', plain ASCII.
+    //
+    //   line 0  header: mode  header_right  led  left_key  right_key  center  accent
+    //           mode: N = notification card, L = session list, E = empty/message
+    //           led:  0 off, 1 steady orange, 2 pulsing orange (on the left button)
+    //           accent: knob mode for the knob ring: 1 = sessions (orange),
+    //                   0 = workspaces (purple)
+    //   N  line 1: kind(done|input)  title  subtitle  age  message
+    //   L  line 1..7: state(working|input|idle)  title  meta  selected(0|1)
+    //   E  line 1: message
+    //
+    // Style: Claude Code: black, one orange accent, warm white and grey text,
+    // a rounded orange outline box, and the spark glyph.
+    static constexpr uint16_t CC_BG         = rgb565(  0,   0,   0);
+    static constexpr uint16_t CC_ORANGE     = rgb565(217, 119,  87);
+    static constexpr uint16_t CC_SEL        = rgb565( 46,  25,  18);
+    static constexpr uint16_t CC_TEXT       = rgb565(242, 240, 235);
+    static constexpr uint16_t CC_TEXT2      = rgb565(200, 196, 190);
+    static constexpr uint16_t CC_MUTED      = rgb565(150, 145, 138);
+    static constexpr uint16_t CC_FAINT      = rgb565( 64,  61,  58);
+
+    static int ccLed = 0;
+
+    // Knob ring colour shows the knob's mode.
+    static void ccKnobRing(bool sessions) {
+      static int shown = -1;
+      if (shown == (int)sessions) return;
+      if (sessions) knob.setRingColor(217, 119, 87);   // Claude orange: sessions
+      else          knob.setRingColor(147, 87, 245);   // purple: workspaces
+      shown = sessions;
+    }
+
+    static String ccPart(const String& s, char sep, int idx) {
+      int start = 0;
+      for (int i = 0; i < idx; i++) {
+        int p = s.indexOf(sep, start);
+        if (p < 0) return String();
+        start = p + 1;
+      }
+      int end = s.indexOf(sep, start);
+      if (end < 0) end = s.length();
+      return s.substring(start, end);
+    }
+
+    // y is the text BASELINE (GFX fonts).
+    static void ccText(int x, int y, const String& t, const GFXfont* f, uint16_t c) {
+      screen.setFont(f); screen.setTextSize(1); screen.setTextColor(c);
+      screen.setCursor(x, y); screen.print(t.c_str());
+    }
+    static int ccWidth(const String& t, const GFXfont* f) {
+      screen.setFont(f); screen.setTextSize(1);
+      return screen.textWidth(t);
+    }
+    static void ccTextRight(int xr, int y, const String& t, const GFXfont* f, uint16_t c) {
+      ccText(xr - ccWidth(t, f), y, t, f, c);
+    }
+
+    // Claude's spark: 12 rays, alternating long and short.
+    static void ccSpark(int cx, int cy, int r, uint16_t c) {
+      for (int k = 0; k < 12; k++) {
+        float a = k * PI / 6.0f;
+        float len = (k % 2) ? r * 0.68f : r;
+        int x2 = cx + (int)roundf(cosf(a) * len), y2 = cy + (int)roundf(sinf(a) * len);
+        screen.drawLine(cx, cy, x2, y2, c);
+        if (r >= 8) { screen.drawLine(cx + 1, cy, x2 + 1, y2, c); screen.drawLine(cx, cy + 1, x2, y2 + 1, c); }
+      }
+      screen.fillCircle(cx, cy, max(1, r / 5), c);
+    }
+
+    // A key-cap hint above a physical button. Empty label = nothing drawn.
+    static void ccKey(int x, bool alignRight, const String& label, bool primary) {
+      if (!label.length()) return;
+      const int w = ccWidth(label, &FreeMonoBold9pt7b) + 18, h = 22, y = 212;
+      const int left = alignRight ? x - w : x;
+      screen.drawRoundRect(left, y, w, h, 5, primary ? CC_ORANGE : CC_FAINT);
+      ccText(left + 9, y + 15, label, &FreeMonoBold9pt7b, primary ? CC_ORANGE : CC_MUTED);
+    }
+
+    static void ccHeader(const String& right) {
+      ccSpark(17, 17, 9, CC_ORANGE);
+      ccText(34, 25, "Claude Code", &FreeSansBold12pt7b, CC_TEXT);
+      ccTextRight(312, 23, right, &FreeSans9pt7b, CC_MUTED);
+      screen.drawLine(0, 35, 319, 35, CC_FAINT);
+    }
+
+    static void ccCard(const String& line) {
+      const String kind = ccPart(line, '\t', 0);
+      const bool input = kind == "input";
+      screen.drawRoundRect(6, 42, 308, 162, 10, CC_ORANGE);
+
+      // Badge: filled when Claude is blocked on you, outlined when it is done.
+      const String badge = input ? "NEEDS INPUT" : "DONE";
+      const int bx = 18, by = 53, bh = 20, bw = ccWidth(badge, &FreeMonoBold9pt7b) + 14;
+      if (input) screen.fillRoundRect(bx, by, bw, bh, 4, CC_ORANGE);
+      else       screen.drawRoundRect(bx, by, bw, bh, 4, CC_ORANGE);
+      ccText(bx + 7, by + 14, badge, &FreeMonoBold9pt7b, input ? CC_BG : CC_ORANGE);
+      ccTextRight(302, by + 15, ccPart(line, '\t', 3), &FreeSans9pt7b, CC_MUTED);
+
+      screen.setFont(&FreeSansBold12pt7b);
+      ccText(18, 102, fitText(screen, ccPart(line, '\t', 1), 284), &FreeSansBold12pt7b, CC_TEXT);
+      screen.setFont(&FreeMono9pt7b);
+      ccText(18, 122, fitText(screen, ccPart(line, '\t', 2), 284), &FreeMono9pt7b, CC_MUTED);
+      screen.drawLine(18, 132, 302, 132, CC_FAINT);
+
+      // Message, Claude Code style: an orange bullet, then wrapped text.
+      screen.fillCircle(22, 147, 3, CC_ORANGE);
+      drawWrappedText(screen, ccPart(line, '\t', 4), 0, 32, 136, 270, 66, &FreeSans9pt7b, CC_TEXT);
+    }
+
+    static void ccRow(int i, const String& line) {
+      const String state = ccPart(line, '\t', 0), meta = ccPart(line, '\t', 2);
+      const bool sel = ccPart(line, '\t', 3) == "1";
+      const int y = 40 + i * 24, cy = y + 12;
+      if (sel) { screen.fillRect(0, y, 320, 24, CC_SEL); screen.fillRect(0, y, 3, 24, CC_ORANGE); }
+      if (state == "working")    ccSpark(17, cy, 6, CC_ORANGE);
+      else if (state == "input") screen.fillCircle(17, cy, 5, CC_ORANGE);
+      else                       screen.drawCircle(17, cy, 4, CC_MUTED);
+      const int mw = ccWidth(meta, &FreeSans9pt7b);
+      ccTextRight(312, y + 17, meta, &FreeSans9pt7b, state == "input" ? CC_ORANGE : CC_MUTED);
+      screen.setFont(&FreeSans9pt7b);
+      ccText(32, y + 17, fitText(screen, ccPart(line, '\t', 1), 312 - mw - 12 - 32), &FreeSans9pt7b,
+             sel ? CC_TEXT : CC_TEXT2);
+    }
+
+    static void ccEmpty(const String& msg) {
+      ccSpark(160, 110, 28, CC_ORANGE);
+      ccText((320 - ccWidth(msg, &FreeSans9pt7b)) / 2, 168, msg, &FreeSans9pt7b, CC_MUTED);
+    }
+
+    static void ccDraw(const String& v) {
+      const String head = ccPart(v, '\n', 0);
+      const char mode = head.length() ? head[0] : 'E';
+      screen.clear();
+      screen.fillScreen(CC_BG);
+      const bool sessionsMode = ccPart(head, '\t', 6) == "1";
+      ccHeader(ccPart(head, '\t', 1));
+      ccKnobRing(sessionsMode);
+      if (mode == 'N') {
+        ccCard(ccPart(v, '\n', 1));
+      } else if (mode == 'L') {
+        for (int i = 0; i < 7; i++) {
+          const String line = ccPart(v, '\n', i + 1);
+          if (!line.length()) break;
+          ccRow(i, line);
+        }
+      } else {
+        ccEmpty(ccPart(v, '\n', 1));
+      }
+      ccKey(8, false, ccPart(head, '\t', 3), true);
+      ccKey(312, true, ccPart(head, '\t', 4), false);
+      const String center = ccPart(head, '\t', 5);
+      ccText((320 - ccWidth(center, &FreeMono9pt7b)) / 2, 227, center, &FreeMono9pt7b, CC_MUTED);
+      screen.display();
+      ccLed = ccPart(head, '\t', 2).toInt();
+    }
+
+    // Left button light: off, steady orange, or a slow orange pulse.
+    static void ccUpdateLed() {
+      static EveryTimer t;
+      static int shown = -1;
+      if (!t.ready(40)) return;
+      if (ccLed == 0) {
+        if (shown != 0) { btn_open.off(); shown = 0; }
+      } else if (ccLed == 1) {
+        if (shown != 1) { btn_open.setBrightness(40); btn_open.setColor(217, 119, 87); shown = 1; }
+      } else {
+        float p = 0.5f - 0.5f * cosf(millis() * 0.001f * 2.0f * PI * 0.7f);
+        btn_open.setBrightness(3 + (int)(p * 48));
+        btn_open.setColor(217, 119, 87);
+        shown = 2;
+      }
+    }
+  setup: |
+    knob.setAcceleration(false, 1);   // one detent = one workspace
+    ccDraw("E\t\t0\nWaiting for deck.py on the laptop");
+    Serial.printf("{\"type\":\"event\",\"payload\":{\"event_type\":\"log\",\"key\":\"screen_mode\",\"value\":\"%s\"}}\n",
+                  screen.isDirectMode() ? "direct" : "canvas");
+    envscreen.setRotation(1);         // default 3 is upside down on ports 4+5
+    drawEnvironment();
+  loop: |
+    // One event per detent: +n clockwise, -n counter-clockwise.
+    static int32_t lastPos = knob.getPosition();
+    int32_t pos = knob.getPosition();
+    if (pos != lastPos) {
+      Serial.printf("{\"type\":\"event\",\"payload\":{\"event_type\":\"sensor\",\"key\":\"knob_step\",\"value\":%ld}}\n", (long)(pos - lastPos));
+      lastPos = pos;
+    }
+    // Claude Code panel: deck.py sends the whole view.
+    if (atech_action == "cc_view") { ccDraw(atech_value); atechDone(); }
+    ccUpdateLed();
+
+    // Environment screen: the sensor updates every 5 s, so redraw once a second.
+    static EveryTimer envTimer;
+    if (envTimer.ready(1000)) drawEnvironment();
