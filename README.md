@@ -1,6 +1,6 @@
 # Stream deck
 
-An Atech 10-port board used as a desk controller for Hyprland:
+**A desk controller for Claude Code, built from snap-together Atech modules.**
 
 <p align="center">
   <img src="docs/deck-session-list.jpg" alt="The Big Screen listing Claude Code sessions, one marked working, with the highlight on the third" width="45%">
@@ -8,320 +8,127 @@ An Atech 10-port board used as a desk controller for Hyprland:
   <img src="docs/deck-done-card.jpg" alt="A DONE card for a finished Claude Code session on the Big Screen, the CO2 screen below it, the knob and two buttons" width="45%">
 </p>
 <p align="center"><em>Left: the session list. Right: a session just finished (DONE card, 1 of 2 waiting).
-Below the Big Screen: the CO2 / temperature / humidity screen, the two buttons, and the knob.</em></p>
+Below the Big Screen: the air-quality screen, the two buttons, and the knob.</em></p>
 
-- **Knob** (rotary encoder): switches Hyprland workspaces. Clockwise goes to the next
-  open workspace on the focused monitor, counter-clockwise to the previous one.
-  **Press the knob** to switch it to sessions mode, where turning moves through the
-  Claude Code session list instead; press again to go back. The LED ring shows the
-  mode: **purple** for workspaces, **Claude orange** for sessions.
-- **Big Screen** (320x240): a Claude Code panel in Claude's orange-on-black style.
-  It shows a card when a session finishes or needs your input, and otherwise a list
-  of all running sessions.
-- **Two buttons**: the left one opens the session (focuses its terminal window) and
-  glows orange when something is waiting; the right one dismisses a card or moves
-  down the list.
-- **Small screen** (160x80): shows the room's air: CO2 in ppm under a coloured status
-  bar, plus temperature and humidity, from the CO2 sensor.
+## The idea
 
-## Hardware
+When you run many Claude Code sessions in parallel, most of your time goes into
+checking which one has finished, which one is stuck on a permission prompt, and which
+window it lives in. This deck moves that onto your desk:
 
-| Module | Atech id | Instance | Ports | Face |
-|---|---|---|---|---|
-| Rotary Encoder Knob | `rotary_encoder` | `knob` | 1 + 2 | front |
-| Big Screen (ST7789, 320x240) | `st7789_tft` | `screen` | 7 + 8 | back (bottom) |
-| Small screen (ST7735, 160x80) | `st7735_tft` | `envscreen` | 4 + 5 | front |
-| CO2 sensor (SCD40, + temp/humidity) | `scd40_air_quality` | `air` | 9 | back, next to USB-C |
-| Button, left of the small screen | `button` | `btn_open` | 3 | front |
-| Button, right of the small screen | `button` | `btn_next` | 6 | front |
+- a screen that **tells you when a session is done or needs you**, with the start of
+  Claude's reply;
+- **one button press to jump** to that session's terminal window;
+- a **knob** for switching workspaces, or for scrolling through every running session;
+- and, because long sessions happen in closed rooms, a small screen showing the room's
+  **CO2, temperature and humidity**.
 
-Port 10 is the USB-C jack and connects to the laptop.
+It is an [Atech](https://atech.dev) 10-port board with six modules, a small firmware
+file (`project.yaml`), and a Python script on the laptop (`deck.py`). Claude Code
+reports what each session is doing through its hooks.
 
-The Big Screen is listed before the small screen in `project.yaml` on purpose. The
-chip has two hardware SPI hosts, and screens take them in `project.yaml` order, so
-each screen gets one.
+## What it does
 
-**Status (2026-12-03):** everything is confirmed working on the hardware: the knob,
-both screens, the CO2 sensor (`atech check`: "responding"), both buttons and the left
-button's light.
+**Claude Code panel (Big Screen).** In Claude's orange-on-black style:
 
-Port 4 is also the board's only UART port (GPIO 44/43, the chip's console UART).
-The small screen works there because the firmware talks to the laptop over native
-USB, not that UART. If you ever add the robot arm, it needs port 4, so the small
-screen would have to move.
+- **Cards** appear when a session finishes (**DONE**) or is blocked on you
+  (**NEEDS INPUT**, e.g. a permission prompt). Each card shows the session title, its
+  folder, and the start of Claude's last message. Cards clear themselves when you go
+  to that session, give it a new prompt or answer its prompt. You get no card for the
+  window you are already looking at.
+- With no cards waiting, the screen shows a **list of all running sessions**. An orange
+  spark marks one that is working, an orange dot one that needs input, and a grey ring
+  one that is idle, with how long.
 
-## Files
+**Controls**
 
-- `project.yaml`: the firmware. The board turns it into C++, compiles it and flashes it.
-- `deck.py`: the laptop side. It handles the knob, the buttons and the Claude Code
-  panel. It replaces the earlier `knob_workspaces.py`.
-- `claude_hook.py`: the Claude Code hook. Sessions run it to tell `deck.py` what
-  they are doing.
-- `build/`: generated by `atech build`. Do not edit it.
+| Control | What it does |
+|---|---|
+| **Knob, turn** | Next / previous Hyprland workspace. In sessions mode: scroll the session list. |
+| **Knob, press** | Switch between workspaces mode (**purple** ring) and sessions mode (**orange** ring). |
+| **Left button** | **OPEN**: jump to that session's terminal window. Steady orange light when a session is done, pulsing orange while one needs input. |
+| **Right button** | **DISMISS** the card (hold 0.7 s to dismiss all), or **NEXT** in the session list. |
+
+**Air-quality screen (small screen).** CO2 in ppm with a status (GOOD < 800,
+FAIR < 1200, POOR < 1500, BAD) and a gauge, plus temperature and humidity. It runs
+entirely on the board, so it works without the laptop.
+
+## What you need
+
+The board and modules are available at **[atech.dev](https://atech.dev)**:
+
+| Qty | Part | Port(s) | Used for |
+|---|---|---|---|
+| 1 | Atech **10-Port Board** | | ESP32-S3 motherboard; port 10 is its USB-C jack |
+| 1 | **Big Screen** (2.0", 320x240, ST7789) | 7 + 8 (back) | Claude Code panel |
+| 1 | **Screen** (160x80, ST7735) | 4 + 5 (front) | Air-quality screen |
+| 1 | **Rotary Encoder Knob** (with LED ring) | 1 + 2 (front) | Workspaces / sessions |
+| 2 | **Button V2.0** (with RGB light) | 3 and 6 (front) | OPEN (left), DISMISS / NEXT (right) |
+| 1 | **Air Quality Sensor** (SCD40 CO2) | 9 (back, next to USB-C) | CO2, temperature, humidity |
+
+Ports 1–6 are on the front face of the board and 7–9 on the back. Two-port modules
+always use two neighbouring ports on the same face.
+
+You also need:
+
+- a USB-C **data** cable (a charge-only cable will not work);
+- Linux with **Hyprland 0.57 or newer**, which uses the Lua config;
+- **Claude Code**, running in a terminal where each window is its own process (kitty's
+  default works);
+- [uv](https://docs.astral.sh/uv/), and `python3` for the hook.
 
 ## Setup
 
-1. The `atech` CLI is installed as a uv tool (`~/.local/bin/atech`). Its Python
-   interpreter, which has the `atech` package, is
-   `~/.local/share/uv/tools/atech/bin/python`. `deck.py` starts itself with it (a
-   `#!/bin/sh` line that `exec`s that interpreter from `$HOME`).
-2. Plug the board in with a USB **data** cable. `atech ports` should list it
-   (on this machine: `/dev/ttyACM0`, "USB JTAG/serial debug unit", `vid=0x303a pid=0x1001`).
-   - On Linux, a "no permission" error means you need `sudo usermod -aG dialout $USER`,
-     then log out and back in.
-3. Flash the firmware:
+1. **Install the Atech CLI**, which builds and flashes the firmware:
    ```bash
-   cd ~/Atech/stream-deck
-   atech validate .
-   atech upload .        # always regenerates and rebuilds from project.yaml
-   atech check           # reboots the board and reports module health
+   uv tool install atech
    ```
-   `atech check` reports the knob, the screens and the buttons as "initialized" even
-   when nothing is plugged in, because they have no read-back. Check them by eye: the
-   knob's LED ring follows the knob, and the Big Screen shows "Waiting for deck.py".
-4. Claude Code hooks are in `~/.claude/settings.json` (user settings, so every
-   session reports). Each of `SessionStart`, `UserPromptSubmit`, `PostToolUse`
-   (matcher `*`), `Notification`, `Stop` and `SessionEnd` runs:
-   ```
-   python3 -S ~/Atech/stream-deck/claude_hook.py
-   ```
-   It takes ~20 ms, always exits 0 and prints nothing. If `deck.py` is not running,
-   the message is dropped. Review or turn the hooks off with `/hooks` in Claude Code.
-5. Run the bridge from inside your Hyprland session:
+2. **Put the modules in the ports above** and connect the board with the USB-C cable.
+   `atech ports` should list it. On Linux, if you get a "no permission" error, run
+   `sudo usermod -aG dialout $USER`, then log out and back in.
+3. **Flash the firmware:**
    ```bash
-   ~/Atech/stream-deck/deck.py
+   git clone https://github.com/aiviaghost/stream-deck.git
+   cd stream-deck
+   atech upload .     # builds project.yaml and flashes it (the first build downloads the compiler)
+   atech check        # reboots the board and lists the modules
    ```
-   It waits for the board if it is not plugged in. If Hyprland refuses a command,
-   it prints Hyprland's reply to stderr.
+   The Big Screen should now say *"Waiting for deck.py on the laptop"*, and the small
+   screen should show the air quality.
+4. **Connect Claude Code.** Add these hooks to `~/.claude/settings.json` (merge them
+   into any `"hooks"` you already have), with the path to your clone:
+   ```json
+   "hooks": {
+     "SessionStart":     [{ "hooks": [{ "type": "command", "command": "python3 -S /path/to/stream-deck/claude_hook.py", "timeout": 5 }] }],
+     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "python3 -S /path/to/stream-deck/claude_hook.py", "timeout": 5 }] }],
+     "PostToolUse":      [{ "matcher": "*", "hooks": [{ "type": "command", "command": "python3 -S /path/to/stream-deck/claude_hook.py", "timeout": 5 }] }],
+     "Notification":     [{ "hooks": [{ "type": "command", "command": "python3 -S /path/to/stream-deck/claude_hook.py", "timeout": 5 }] }],
+     "Stop":             [{ "hooks": [{ "type": "command", "command": "python3 -S /path/to/stream-deck/claude_hook.py", "timeout": 5 }] }],
+     "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "python3 -S /path/to/stream-deck/claude_hook.py", "timeout": 5 }] }]
+   }
+   ```
+   The hook takes about 20 ms, never blocks or interrupts a session, and does nothing
+   when `deck.py` is not running. You can review or turn the hooks off with `/hooks`
+   in Claude Code.
+5. **Run the laptop side** from your Hyprland session:
+   ```bash
+   ./deck.py
+   ```
+   Sessions that are already running show up straight away. To start it at login, run
+   it from your Hyprland autostart.
 
-**Only one program can use the board's serial port at a time.** Stop the bridge
-before running `atech upload`, `atech monitor`, `atech send` or `atech check`, or
-they fail with "port in use". `atech free-port` kills whatever holds the port.
+Only one program can use the board's USB serial port at a time, so stop `deck.py`
+before `atech upload`, `atech check` or `atech monitor`.
 
-## How it works
+## Files
 
-### Environment screen (runs entirely on the board)
+| File | What it is |
+|---|---|
+| `project.yaml` | The firmware: which module is in which port, plus the drawing code for both screens. `atech upload .` builds and flashes it. |
+| `deck.py` | The laptop side: session state, knob and buttons, Hyprland, and what the Big Screen shows. |
+| `claude_hook.py` | The Claude Code hook that tells `deck.py` what each session is doing. |
+| [`docs/TECHNICAL.md`](docs/TECHNICAL.md) | How it works inside: the board ↔ laptop protocol, the screen layouts, hardware notes and troubleshooting. |
 
-Once a second the firmware redraws the small screen from the SCD40's cached
-reading. The sensor itself measures every 5 s. Layout (160x80, landscape):
-
-```
- CO2 ppm        ● GOOD │ TEMP
-                       │ 22.4°
- 1234                  │
-                       │ HUMIDITY
- ▬▬▬▬▬▬▬ ▬▬▬▬ ▬▬▬ ▬▬▬  │ 31%
-```
-
-- Dark theme with its own RGB565 palette (`ENV_*` in `project.yaml`): muted grey
-  labels in the built-in 5x7 font, white values in FreeSans. Colour is used only
-  for the CO2 status: the dot, the status word and the gauge fill.
-- CO2 bands: **GOOD** < 800 ppm (green), **FAIR** 800–1199 (yellow), **POOR**
-  1200–1499 (orange), **BAD** ≥ 1500 (red).
-- The gauge runs from 400 to 2000 ppm, with gaps at the band edges (800, 1200, 1500).
-- Temperature is in °C. The unit letter is left off to fit the 51 px column.
-- Until the first reading (~5 s after boot) the status says **WARMUP** and the values
-  show `--`. If the sensor stops answering, the status says **NO SENSOR** in red.
-- The layout uses fixed grid constants (`L_X`, `L_R`, `DIV_X`, `R_X`, `GAUGE_Y`).
-  Text widths were checked by hand for the worst case (a 4-digit CO2 reading, "HUMIDITY").
-
-The sensor also streams `air_co2`, `air_temperature` and `air_humidity` events to the
-laptop (`atech monitor --json`, with the bridge stopped).
-
-### Claude Code panel (Big Screen + buttons, needs `deck.py`)
-
-```
- ✻ Claude Code                 2 waiting      ✻ Claude Code               3 working
- ───────────────────────────────────────      ──────────────────────────────────────
- ╭─────────────────────────────────────╮      ▌✻ Refactor auth middleware   working
- │ [NEEDS INPUT]                 now   │       ● Fix flaky CI test       needs input
- │ my-project                          │       ○ Write release notes         12m ago
- │ ~/code/my-project                   │       ○ ...
- │ ─────────────────────────────────── │
- │ ● Claude needs your permission to   │
- │   use Bash                          │
- ╰─────────────────────────────────────╯
- [OPEN]            1/2          [DISMISS]      [OPEN]                         [NEXT]
-```
-
-**Cards** appear when a session finishes (**DONE**, outlined badge, with the start
-of Claude's last reply) or is blocked on you (**NEEDS INPUT**, filled badge, with
-Claude Code's notification text, e.g. a permission prompt). The newest card is shown
-first, `1/N` counts them, and each session has at most one card.
-
-| Button | With a card | In the session list |
-|---|---|---|
-| Left (port 3) **OPEN** | Focus that session's terminal window and drop the card | Focus the highlighted session |
-| Right (port 6) **DISMISS / NEXT** | Drop the card; **hold 0.7 s** to drop all | Move the highlight down (wraps) |
-
-**Knob modes.** Pressing the knob (`knob_btn`) switches between:
-
-| Mode | Knob ring | Turning the knob | Big Screen |
-|---|---|---|---|
-| Workspaces (default) | purple `(147, 87, 245)` | next/previous workspace | cards, or the session list |
-| Sessions | Claude orange `(217, 119, 87)` | moves the list highlight, **clockwise = up** | always the session list; cards wait |
-
-The mode is shown only by the ring; the screen has no mode text. `deck.py` holds the
-mode and sends it to the board as the `accent` field of every `cc_view`, and the
-firmware sets the ring colour from it (`ccKnobRing`). Until `deck.py` connects, the
-ring is purple.
-
-In sessions mode the left button opens the highlighted session and the right button
-moves down. Pressing the knob again brings back any waiting cards. `deck.py` always
-starts in workspaces mode.
-
-The left button's light is off when nothing is waiting, **steady orange** for DONE
-cards, and **pulsing orange** while any session needs input.
-
-A card also goes away by itself when you:
-- focus that session's window (Hyprland `activewindowv2` event);
-- send the session a new prompt;
-- answer the permission prompt (the next `PostToolUse` clears NEEDS INPUT).
-
-No DONE card is made if that session's window is already focused when it finishes.
-Claude Code's "waiting for your input" reminder (`idle_prompt`) is ignored, because
-the Stop card already covers it.
-
-**The session list** shows all running `claude` processes. They are sorted
-needs input → working → idle, and within each group the most recently changed
-comes first. Seven rows are visible. The list keeps its scroll position and only
-scrolls when the highlight would leave the visible rows (`Deck.list_first`). So after
-scrolling down, scrolling back up first moves the marker up to the top row. Icons: orange
-spark = working, filled orange dot = needs input, grey ring = idle (with how long).
-Names are the terminal window titles, which Claude Code sets to the session title;
-the folder name is the fallback.
-
-**How it fits together:**
-
-```
-claude session ──hook──> claude_hook.py ──datagram──> $XDG_RUNTIME_DIR/atech-deck.sock
-                                                          │
-Hyprland events (.socket2.sock) ─────────────────────> deck.py ──cc_view──> board ──> Big Screen
-board: btn_open / btn_next / knob_step ──────────────────┘   └──hl.dsp.focus──> Hyprland
-```
-
-- Sessions are keyed by the PID of their `claude` process. The hook finds it by
-  walking up its parent processes. `deck.py` walks up from that PID to the terminal
-  whose PID matches a Hyprland window, and that gives the window to focus and its
-  title. Every session runs in its own kitty process, so this is exact.
-- At startup `deck.py` scans `/proc` for running `claude` processes, so sessions
-  started before it appear right away, as idle until their first hook. Every 15 s it
-  drops sessions whose process exited, picks up new ones and refreshes the
-  "12m ago" labels.
-- The board only draws. `deck.py` builds the whole view and sends it as one
-  `cc_view` action, and only when it changed. The view format is documented in
-  `project.yaml`: lines split by `\n`, fields split by `\t`. Text is converted to
-  plain ASCII, because the GFX fonts have nothing else, and markdown punctuation is
-  removed.
-- Style: black background, Claude orange `#D97757` as the only accent, warm white
-  and grey text, a rounded orange outline card like Claude Code's welcome box, and
-  the spark glyph drawn from 12 rays. Colours are the `CC_*` constants in
-  `project.yaml`.
-
-### Knob and workspaces (needs `deck.py`)
-
-The firmware sends a `knob_step` event each time the knob moves. Its value is the
-number of detents since the last event. Acceleration is off, so one detent = one
-step. `deck.py` sends `dispatch hl.dsp.focus({ workspace = "e±N" })` to Hyprland's
-command socket (`$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`).
-The board no longer shows the workspace; Hyprland's own bar does that.
-
-The board also sends its built-in events: `knob` (the knob's total position),
-`knob_btn` (the knob was pressed), and `btn_open` / `btn_next` (1 on press, 0 on
-release). After a reboot it sends a `screen_mode` log event, which tells `deck.py` to
-send the view again. Watch them with `atech monitor --json`, with `deck.py` stopped.
-
-## Findings
-
-Things that were not obvious and were confirmed on this hardware (2026-12-03).
-
-### Finding the Big Screen's port
-
-- The 10-port board has two faces: **ports 1–6 on the front, 7–9 (+ USB-C as 10)
-  on the back**. A two-port module never spans both faces, so a screen on the bottom
-  face is on 7+8 or 8+9.
-- Displays are output-only, so `atech check` cannot tell where one is plugged in.
-  The way to find it is to flash a small test firmware that fills the screen and
-  prints its assumed ports ("PORTS 7+8"), then look at the screen.
-- The SDK says the pin order for two-port modules on the 10-port board is
-  **unverified**. It is decided by the per-port `side:` field in the board
-  definition (`atech/catalog/data/boards/10port.yaml`, codegen in
-  `atech/codegen.py`). For **ports [7, 8]** the default order is correct, and the
-  screen draws properly. The knob on **[1, 2]** also works with the default order.
-
-### Custom events must use an allowed `event_type`
-
-The Python SDK only accepts `event_type` values of `sensor`, `button`, `state` and
-`log` (`atech/runtime/models.py`). Anything else, for example `"input"`, is
-**dropped silently**, by both `atech monitor` and `Board.events()`. The firmware
-sends it, but it never shows up on the laptop. Custom events in `project.yaml` use
-`"sensor"`.
-
-### Hyprland 0.57 uses Lua for `dispatch`
-
-This machine runs Hyprland 0.57.2 with a Lua config (`~/.config/hypr/hyprland.lua`).
-The old dispatcher syntax fails:
-
-```
-$ hyprctl dispatch workspace e+1
-error: ... ')' expected near 'e'
- → Note: dispatch in lua is a shorthand for hl.dispatch(...)
-```
-
-Use the Lua form, as in the binds in `hyprland.lua`:
-
-```bash
-hyprctl dispatch 'hl.dsp.focus({ workspace = "e+1" })'
-```
-
-The same text works on the raw socket as `dispatch hl.dsp.focus(...)`.
-
-### Small screen API differences
-
-`st7735_tft` has no `drawFastHLine`/`drawFastVLine`; use `drawLine`. The GFX fonts
-have no degree sign, so the firmware draws a small circle instead.
-
-### Small screen on 4+5: rotate it
-
-On ports 4+5 the small screen's default rotation (3) is upside down, so the firmware
-calls `envscreen.setRotation(1)` in `setup`. The SDK's notes say rotation 3 is upright
-"on the board's right-hand column", which has not been verified for the 10-port board.
-
-### A dark screen means no power
-
-The small screen's backlight is powered straight from the port, and the driver has
-no backlight pin. If a screen stays completely dark, with no backlight, after a reboot,
-it is getting no power: it is in a different port, not seated, or broken. Wrong pins
-in the firmware still leave the backlight on. Screens are only set up at boot, so
-reboot after plugging one in (`atech check`, or unplug and replug USB).
-
-### Buttons and the Big Screen share the board's attention
-
-`deck.py` is the only program on the serial port, and a single renderer thread is
-the only one that sends to the board. `board.call()` from several threads at once
-could mix up the acknowledgements, and Claude Code hooks cannot reach the port
-anyway. That is why the hooks talk to `deck.py` over a Unix datagram socket.
-
-### Hooks and the AskUserQuestion prompt
-
-When a session asks you a question (AskUserQuestion), Claude Code fires a
-`Notification` hook, so that session shows **NEEDS INPUT**. That is intended.
-Answering moves it back to working.
-
-### Knob direction
-
-The encoder's position goes **up when turned counter-clockwise**. `deck.py` reverses
-it (`steps = -int(event.value)`), so clockwise means next workspace. In sessions mode
-it is reversed again (`deck.move_selection(-steps)`), so clockwise moves **up** the
-list; the user prefers it that way. Both are laptop-side, so changing them needs no
-reflash.
-
-## Ideas / not done yet
-
-- Start `deck.py` automatically at login (for example from
-  `~/.config/hypr/autostart.lua`). For now it is started by hand.
-- Skip NEEDS INPUT cards for the focused window too (DONE cards already do this).
-- Use the knob's push button (`knob_btn`, or `knob.getGesture()` in firmware) for
-  something, for example toggling the special workspace.
-- `e±N` only steps through workspaces that already exist. Use `r±N` to also step
-  onto empty ones.
+Colours, thresholds and timings are named constants at the top of the relevant
+section of `project.yaml` and `deck.py`. Changes to `deck.py` take effect when you
+restart it; changes to `project.yaml` need `atech upload .`.
