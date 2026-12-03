@@ -2,8 +2,16 @@
 
 An Atech 10-port board used as a desk controller for Hyprland:
 
+<p align="center">
+  <img src="docs/deck-done-card.jpg" alt="A DONE card for a finished Claude Code session on the Big Screen, the CO2 screen below it, the knob and two buttons" width="45%">
+  &nbsp;
+  <img src="docs/deck-session-list.jpg" alt="The Big Screen listing Claude Code sessions, one marked working, with the highlight on the third" width="45%">
+</p>
+<p align="center"><em>Left: a session just finished (DONE card, 1 of 2 waiting). Right: the session list.
+Below the Big Screen: the CO2 / temperature / humidity screen, the two buttons, and the knob.</em></p>
+
 - **Knob** (rotary encoder): switches Hyprland workspaces. Clockwise goes to the next
-  open workspace on the focused monitor, counter-clockwise to the previous one. Its
+  open workspace on the focused monitor, counter-clockwise to the previous one.
   **Press the knob** to switch it to sessions mode, where turning moves through the
   Claude Code session list instead; press again to go back. The LED ring shows the
   mode: **purple** for workspaces, **Claude orange** for sessions.
