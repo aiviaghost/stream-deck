@@ -52,7 +52,8 @@ board: btn_open / btn_next / knob_step / knob_btn ───────┘   └
   at once could mix up the acknowledgements. Claude Code hooks therefore never touch
   the port: they send datagrams to `deck.py`'s Unix socket.
 - **Threads in `deck.py`:** the main loop reads board events (knob, buttons); there
-  are also a hook listener, a Hyprland event listener, a 15 s ticker and the renderer.
+  are also a hook listener, a Hyprland event listener, a 15 s ticker, a lock watcher
+  and the renderer.
   State changes set a flag, and the renderer sends a new view only when it differs
   from the last one sent.
 - **`claude_hook.py`** reads the hook JSON from stdin, walks up its parent processes
@@ -121,6 +122,24 @@ moves it back to working.
   first moves the marker up to the top row, like any list.
 - Left-button light: off when nothing is waiting, steady orange for DONE cards,
   pulsing orange while any session needs input (`ccUpdateLed` in the firmware).
+
+### Screen lock
+
+- While the screen is locked, `Deck.view()` returns only the mascot view
+  (mode `M`): no titles, messages or counts, the left-button light off and the ring
+  purple. Knob and button events are
+  ignored, so nobody can switch workspace or dismiss cards from the deck.
+- The state comes from Hyprland (`hyprctl -j locked`), not from a particular program,
+  so it covers every lock screen that uses the `ext-session-lock` protocol. If that
+  program crashes, Hyprland stays locked and so does the panel.
+- Hyprland sends no event for locking, so `deck.py` polls every 0.25 s (`LOCK_POLL`).
+- If Hyprland does not answer, the panel counts as locked.
+- Hooks are still handled while locked. A session that finishes then always gets a
+  DONE card, even if its window is the focused one, because you cannot see it.
+
+- The mascot is drawn and animated by the firmware (`ccMascotDraw`, `ccMascotPose`,
+  `ccMascotUpdate`). It pauses 2.5–6 s between animations, and every other one is only
+  a blink. A full-screen push takes ~30 ms, so it redraws only when the pose changes.
 
 ### Style
 
@@ -197,7 +216,7 @@ Lines are split by `\n` and fields by `\t`, and the text is plain ASCII:
 
 ```
 line 0   mode  header_right  led  left_key  right_key  center  accent
-           mode:   N = card, L = session list, E = empty / message
+           mode:   N = card, L = session list, E = empty / message, M = mascot (locked)
            led:    0 off, 1 steady orange, 2 pulsing orange (left button)
            accent: knob mode, 1 = sessions (orange ring), 0 = workspaces (purple ring)
 N        line 1: kind(done|input)  title  subtitle  age  message
@@ -252,6 +271,7 @@ Things that were not obvious and were confirmed on this hardware.
 | Big Screen stays on "Waiting for deck.py" | Start `deck.py`; it prints `connected; …` when it has the board. |
 | Knob does nothing in workspaces mode | `deck.py` prints Hyprland's reply to stderr when a dispatch is refused. Check that Hyprland uses the Lua config (0.57+). |
 | No cards for a session | Check the hooks in `~/.claude/settings.json` (`/hooks` in Claude Code). If you test by hand, pipe the JSON a hook receives into `python3 -S claude_hook.py` while `deck.py` runs. |
+| Big Screen shows the mascot when the screen is not locked | `hyprctl -j locked` should print `false`. `deck.py` also shows this when Hyprland does not answer, e.g. after Hyprland was restarted; restart `deck.py`. |
 | OPEN does not focus the window | The terminal must run each window as its own process, so the `claude` PID leads to one Hyprland window. |
 
 ## Ideas

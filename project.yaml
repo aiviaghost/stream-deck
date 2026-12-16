@@ -127,7 +127,8 @@ code:
     // fields by '\t', plain ASCII.
     //
     //   line 0  header: mode  header_right  led  left_key  right_key  center  accent
-    //           mode: N = notification card, L = session list, E = empty/message
+    //           mode: N = notification card, L = session list, E = empty/message,
+    //                 M = mascot only (the screen is locked)
     //           led:  0 off, 1 steady orange, 2 pulsing orange (on the left button)
     //           accent: knob mode for the knob ring: 1 = sessions (orange),
     //                   0 = workspaces (purple)
@@ -253,14 +254,122 @@ code:
       ccText((320 - ccWidth(msg, &FreeSans9pt7b)) / 2, 168, msg, &FreeSans9pt7b, CC_MUTED);
     }
 
+    // Screen locked: Claude Code's pixel mascot, and nothing else. It stands still and
+    // every few seconds blinks, looks around, waves, hops, strolls or dances. The board
+    // animates it by itself; deck.py only switches to this view.
+    struct CcPose {
+      int16_t dx, dy;        // offset of the whole mascot, px
+      int16_t squat;         // body lowered by this much, feet stay on the ground
+      int16_t look;          // eyes: -1 left, 0 ahead, 1 right
+      int16_t blink;         // 1 = eyes closed
+      int16_t armL, armR;    // arms raised by this much
+      int16_t step;          // walking: 1 or 2 = which legs are lifted, 0 = none
+    };
+    enum { CC_BLINK, CC_LOOK, CC_WAVE, CC_HOP, CC_STROLL, CC_DANCE, CC_ANIMS };
+    static bool ccMascotOn = false;
+
+    static void ccMascotDraw(const CcPose& p) {
+      const int U = 10, R = 20;                       // one mascot "pixel" is 10x20
+      const int x = 70 + p.dx, y = 70 + p.dy + p.squat;
+      screen.clear();
+      screen.fillScreen(CC_BG);
+      screen.fillRect(x + 3 * U, y, 12 * U, 4 * R, CC_ORANGE);                  // body
+      screen.fillRect(x + U, y + 2 * R - p.armL, 2 * U, R, CC_ORANGE);          // arms
+      screen.fillRect(x + 15 * U, y + 2 * R - p.armR, 2 * U, R, CC_ORANGE);
+      const int eyeH = p.blink ? 4 : R, eyeY = y + R + (R - eyeH) / 2;
+      for (int col : {5, 12}) screen.fillRect(x + (col + p.look) * U, eyeY, U, eyeH, CC_BG);
+      const int legs[] = {4, 6, 11, 13};
+      for (int i = 0; i < 4; i++) {
+        const int lift = (p.step && i % 2 == p.step - 1) ? 8 : 0;
+        screen.fillRect(x + legs[i] * U, y + 4 * R, U, R - p.squat - lift, CC_ORANGE);
+      }
+      screen.display();
+    }
+
+    // Pose `t` ms into an animation. False when it is over.
+    static bool ccMascotPose(int anim, uint32_t t, CcPose& p) {
+      p = CcPose{};
+      switch (anim) {
+        case CC_BLINK:
+          p.blink = 1;
+          return t < 150;
+        case CC_LOOK:
+          if (t < 800)       p.look = -1;
+          else if (t < 950)  p.blink = 1;
+          else               p.look = 1;
+          return t < 1750;
+        case CC_WAVE:
+          p.armR = (t / 200) % 2 ? 40 : 22;
+          return t < 2000;
+        case CC_HOP: {                                // twice: crouch, jump, land
+          const uint32_t h = t % 650;
+          if (h < 150)      p.squat = 8;
+          else if (h < 550) {
+            const float a = (h - 150) / 400.0f;
+            p.dy = -(int)(40 * 4 * a * (1 - a));
+            p.armL = p.armR = 16;
+          } else            p.squat = 5;
+          return t < 1300;
+        }
+        case CC_STROLL: {                             // right, left, back to the middle
+          const int d = t / 20;                       // 50 px per second
+          p.dx = d < 50 ? d : d < 150 ? 100 - d : d - 200;
+          p.look = (d < 50 || d >= 150) ? 1 : -1;
+          p.step = 1 + (t / 160) % 2;
+          return t < 4000;
+        }
+        case CC_DANCE: {
+          const bool beat = (t / 300) % 2;
+          p.dx = beat ? 8 : -8;
+          (beat ? p.armR : p.armL) = 24;
+          p.squat = (t / 150) % 2 ? 6 : 0;
+          return t < 3000;
+        }
+      }
+      return false;
+    }
+
+    static void ccMascotUpdate(bool restart = false) {
+      static EveryTimer frame;
+      static CcPose shown;
+      static int anim = -1;                           // -1 = standing still
+      static uint32_t since = 0, pause = 0;
+      static bool blinkNext = true;
+      if (restart) {
+        anim = -1; since = millis(); pause = 1500;
+        shown = CcPose{};
+        ccMascotDraw(shown);
+        return;
+      }
+      if (!ccMascotOn || !frame.ready(50)) return;
+      const uint32_t t = millis() - since;
+      CcPose p{};
+      if (anim < 0) {
+        if (t < pause) return;
+        // Every other one is just a blink, so the bigger moves stay occasional.
+        anim = blinkNext ? CC_BLINK : random(CC_BLINK + 1, CC_ANIMS);
+        blinkNext = !blinkNext;
+        since = millis();
+        ccMascotPose(anim, 0, p);
+      } else if (!ccMascotPose(anim, t, p)) {
+        anim = -1; since = millis(); pause = random(2500, 6000);
+        p = CcPose{};
+      }
+      if (memcmp(&p, &shown, sizeof p) == 0) return;  // a redraw takes ~30 ms: only on change
+      shown = p;
+      ccMascotDraw(p);
+    }
+
     static void ccDraw(const String& v) {
       const String head = ccPart(v, '\n', 0);
       const char mode = head.length() ? head[0] : 'E';
+      ccKnobRing(ccPart(head, '\t', 6) == "1");
+      ccLed = ccPart(head, '\t', 2).toInt();
+      ccMascotOn = mode == 'M';
+      if (ccMascotOn) { ccMascotUpdate(true); return; }
       screen.clear();
       screen.fillScreen(CC_BG);
-      const bool sessionsMode = ccPart(head, '\t', 6) == "1";
       ccHeader(ccPart(head, '\t', 1));
-      ccKnobRing(sessionsMode);
       if (mode == 'N') {
         ccCard(ccPart(v, '\n', 1));
       } else if (mode == 'L') {
@@ -277,7 +386,6 @@ code:
       const String center = ccPart(head, '\t', 5);
       ccText((320 - ccWidth(center, &FreeMono9pt7b)) / 2, 227, center, &FreeMono9pt7b, CC_MUTED);
       screen.display();
-      ccLed = ccPart(head, '\t', 2).toInt();
     }
 
     // Left button light: off, steady orange, or a slow orange pulse.
@@ -314,6 +422,7 @@ code:
     // Claude Code panel: deck.py sends the whole view.
     if (atech_action == "cc_view") { ccDraw(atech_value); atechDone(); }
     ccUpdateLed();
+    ccMascotUpdate();
 
     // Environment screen: the sensor updates every 5 s, so redraw once a second.
     static EveryTimer envTimer;

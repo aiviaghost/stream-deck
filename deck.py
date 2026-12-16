@@ -13,6 +13,8 @@
   the Big Screen shows the session list (cards wait until you leave the mode),
   turning moves the highlight (clockwise = up) and the left button opens the
   highlighted session.
+- While the screen is locked (hyprlock, swaylock, ...) the Big Screen only shows
+  the Claude mascot, and the knob and buttons do nothing.
 
 Claude Code tells us what its sessions do through hooks (claude_hook.py, set up in
 ~/.claude/settings.json), which send datagrams to $XDG_RUNTIME_DIR/atech-deck.sock.
@@ -37,6 +39,7 @@ from atech import Board, NoBoardFoundError
 
 LONG_PRESS = 0.7          # seconds: hold DISMISS to clear every notification
 REFRESH = 15.0            # seconds: redraw for "2m ago" labels, check sessions are alive
+LOCK_POLL = 0.25          # seconds: how often to ask Hyprland if the screen is locked
 LIST_ROWS = 7             # rows the session list shows at once
 DECK_SOCKET = os.path.join(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"),
                            "atech-deck.sock")
@@ -87,6 +90,16 @@ def hypr_active_address() -> Optional[str]:
         return json.loads(hyprctl("j/activewindow")).get("address")
     except (OSError, ValueError):
         return None
+
+
+def hypr_locked() -> bool:
+    """Is the session locked? Hyprland knows this for every lock screen that uses the
+    ext-session-lock protocol (hyprlock, swaylock, ...). No answer counts as locked,
+    so session data is never shown by mistake."""
+    try:
+        return json.loads(hyprctl("j/locked"))["locked"] is not False
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
 
 
 # ----------------------------------------------------------------- processes
@@ -210,6 +223,7 @@ class Deck:
         self.browse = False                  # knob mode: False = workspaces, True = sessions
         self.list_first = 0                  # index of the top visible row in the session list
         self.last_sent: Optional[str] = None # view on the board; None = send again
+        self.locked = hypr_locked()          # screen locked: show nothing, ignore the controls
         for pid in running_claude_pids():    # sessions already running before deck.py
             self.sessions[f"pid:{pid}"] = Session(key=f"pid:{pid}", pid=pid, cwd=proc_cwd(pid))
         self.refresh_windows()
@@ -288,7 +302,7 @@ class Deck:
             elif event == "Stop":
                 s.state, s.changed = "idle", now
                 self.refresh_windows()
-                if s.window and s.window == hypr_active_address():
+                if not self.locked and s.window and s.window == hypr_active_address():
                     self.drop_notes(s.key)           # you are looking at it already
                 else:
                     self.add_note(s, "done", msg.get("message") or "Finished.")
@@ -346,6 +360,12 @@ class Deck:
 
     # --- housekeeping
 
+    def set_locked(self, locked: bool) -> None:
+        with self.lock:
+            if locked != self.locked:
+                self.locked = locked
+                self.touch()
+
     def tick(self) -> None:
         with self.lock:
             dead = [k for k, s in self.sessions.items() if s.pid and not alive(s.pid)]
@@ -363,10 +383,13 @@ class Deck:
 
     def view(self) -> str:
         with self.lock:
-            sessions = self.ordered_sessions()
             def row(*fields: str) -> str:
                 return "\t".join(f.replace("\t", " ").replace("\n", " ") for f in fields)
 
+            if self.locked:   # no counts, titles, button light or knob mode
+                return row("M", "", "0", "", "", "", "0")
+
+            sessions = self.ordered_sessions()
             # Left button light: pulse while a session needs input, steady for DONE cards.
             led = ("2" if any(x.kind == "input" for x in self.notes) else "1") if self.notes else "0"
             accent = "1" if self.browse else "0"   # knob ring: orange = sessions, purple = workspaces
@@ -447,6 +470,13 @@ def ticker(deck: Deck) -> None:
         deck.tick()
 
 
+def lock_watcher(deck: Deck) -> None:
+    # Hyprland sends no event for this, so poll (one query takes well under 1 ms).
+    while True:
+        time.sleep(LOCK_POLL)
+        deck.set_locked(hypr_locked())
+
+
 def renderer(deck: Deck, board: Board) -> None:
     """The only thread that sends to the board: one view at a time, only on change."""
     while True:
@@ -468,7 +498,7 @@ def renderer(deck: Deck, board: Board) -> None:
 
 def main() -> None:
     deck = Deck()
-    for target in (hook_listener, hypr_listener, ticker):
+    for target in (hook_listener, hypr_listener, ticker, lock_watcher):
         threading.Thread(target=target, args=(deck,), daemon=True).start()
 
     while True:
@@ -486,6 +516,8 @@ def main() -> None:
         pressed_at = 0.0
         try:
             for event in board.events(keys=["knob_step", "knob_btn", "btn_open", "btn_next", "screen_mode"]):
+                if deck.locked and event.key != "screen_mode":
+                    continue                         # the controls do nothing while locked
                 if event.key == "knob_step":
                     # The encoder counts up counter-clockwise; flip so clockwise = next.
                     steps = -int(event.value)

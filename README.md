@@ -40,6 +40,11 @@ reports what each session is doing through its hooks.
   spark marks one that is working, an orange dot one that needs input, and a grey ring
   one that is idle, with how long.
 
+- While your screen is **locked** (hyprlock, swaylock or any other lock screen that
+  uses Wayland's session-lock protocol), the panel shows no session data, only the Claude
+  mascot, which now and then blinks, waves, hops, strolls or dances. The knob and
+  buttons do nothing. Cards that arrive in the meantime are there when you unlock.
+
 **Controls**
 
 | Control | What it does |
